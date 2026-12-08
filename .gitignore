@@ -33,6 +33,7 @@ sample*_word_crops/
 trocr_lines/
 trocr_grouped_crops/
 data/handwriting/
+dataset/
 profiles/
 generated/
 
