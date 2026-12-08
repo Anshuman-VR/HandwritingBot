@@ -96,10 +96,26 @@ the hands. In Python, `Pen("hand.npz").write(text, writer)` returns each word's 
 375 MB download beside the model's 50 MB. `Pen("sketch.npz").draw("a cat")` returns a drawing's points; `--guidance`, `--ink` and
 `--strokes` push a drawing towards its words, or ask for more or less of it.
 
-**A hand from a photo.** `hand.py` boxes the words in a photo, has Claude read them, traces the clearest eight with InkSight, and
-fits one style vector to the traces with the model frozen; the sampling temperature is set from how unpredictable the photo's ink is
-to the model. About 10 seconds on a laptop for the letter above. It needs `ANTHROPIC_API_KEY` (in the environment or `.env`) and the
-InkSight weights (Apache 2.0, 0.7 GB), which download from the release into `inksight/` the first time.
+**A hand from a photo.** `hand.py` proposes word crops, reads them with the locally cached TrOCR model, and independently asks
+InkSight to read and reconstruct strokes for each crop. The existing comparison and quality checks select usable stroke candidates,
+then the frozen PenGPT model fits one style vector. TrOCR loads with `local_files_only=True`; no transcription API or network call is
+used. InkSight weights and tokenizer must also be present locally under `inksight/`.
+
+For a folder of handwriting PDFs, run the same crop, transcription, InkSight comparison, and quality path over each page:
+
+```powershell
+python tools/process_handwriting_pdfs.py dataset --out dataset/processed
+```
+
+The run saves OCR suggestions for review, accepted crops and stroke arrays, a local style profile, and an SVG preview under a
+timestamped output directory. It checkpoints completed pages and can resume without repeating TrOCR:
+
+```powershell
+python tools/process_handwriting_pdfs.py dataset --resume-candidates dataset/processed/<run>/ocr_review.jsonl
+```
+
+The `ocr_legibility_proxy` field estimates recognizer certainty and should not be treated as a human legibility rating. Review OCR
+text before treating the resulting samples as ground-truth training labels.
 
 **Training.**
 

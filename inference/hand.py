@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -16,7 +15,7 @@ from scipy import ndimage
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 import pen as mini
 import pengpt as P
-from tracing import PLAIN, TEXT, InkSight, flatten, ink_mask, pick, shrink, standardize, trace_round, variants
+from tracing import PLAIN, TEXT, InkSight, Transcriber, flatten, ink_mask, pick, shrink, standardize, trace_round, variants
 
 
 def load_photo(path, side=2000):
@@ -75,7 +74,9 @@ def find_words(img, most=16):
 
 
 
-def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
+def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6, reads=None,
+                trace_batch_size=64, cooldown=None):
+    safe_debug = lambda value: repr(value).encode("ascii", "backslashreplace").decode("ascii")
     preps = []
     for crop in crops:
         img, scale = shrink(crop.convert("RGB"))
@@ -85,23 +86,15 @@ def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
             "variants": variants(img)
         })
 
-    # Run InkSight locally: recognize and reconstruct each word.
+    # Transcribe locally first, then release its GPU cache before InkSight runs.
+    # The two independent readings still enter the same comparison below.
+    if reads is None:
+        reads = Transcriber()(crops)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     found = trace_round(
-        tracer, preps, [("mono", PLAIN), ("raw", PLAIN)], 64
+        tracer, preps, [("mono", PLAIN), ("raw", PLAIN)], trace_batch_size, cooldown
     )
-
-    # Use InkSight's own recognition instead of Claude.
-    reads = []
-    for candidates in found:
-        local_reads = [
-            (read.strip(), variant)
-            for variant, prompt, strokes, read in candidates
-            if prompt == PLAIN and read.strip()
-        ]
-
-        # Prefer the first available result (mono is tried first).
-        text = local_reads[0][0] if local_reads else ""
-        reads.append((text, 10 if text else 0))
 
     good = [
         i for i, (t, leg) in enumerate(reads)
@@ -122,14 +115,14 @@ def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
     best = {i: judge(i, found[i]) for i in good}
     print("\n--- LOCAL RECOGNITION DEBUG ---")
     for i in good:
-        print(f"\nWord {i}: {reads[i][0]!r}")
+        print(f"\nWord {i}: {safe_debug(reads[i][0])}")
         for variant, prompt, strokes, read in found[i]:
             print(
                 f"  variant={variant}, prompt={prompt}, "
-                f"recognized={read!r}, strokes={len(strokes)}"
+                f"recognized={safe_debug(read)}, strokes={len(strokes)}"
             )
-        print("  quality:", best[i].get("qc", {}))
-        print("  passed:", best[i].get("key"))
+        print("  quality:", safe_debug(best[i].get("qc", {})))
+        print("  passed:", safe_debug(best[i].get("key")))
     print("--- END DEBUG ---\n")
     again = [
         i for i in good
@@ -143,7 +136,8 @@ def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
                 tracer,
                 [preps[i] for i in again],
                 [("clean", TEXT), ("mono", TEXT)],
-                64
+                trace_batch_size,
+                cooldown,
             )
         ):
             best[i] = judge(i, cands, best[i])
@@ -160,7 +154,10 @@ def trace_words(tracer, crops, h, n=8, enough=5, min_legibility=6):
                 np.asarray(s, float) / preps[i]["scale"]
                 for s in best[i]["strokes"]
             ],
-            "image": crops[i]
+            "image": crops[i],
+            "ocr_legibility": reads[i][1],
+            "inksight_read": best[i].get("qc", {}).get("read", ""),
+            "quality": best[i].get("qc", {})
         }
         for i in passed
     ]

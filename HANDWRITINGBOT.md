@@ -24,10 +24,27 @@ HandwritingBot is a local-only handwriting generation project built on PenGPT. I
 
 Handwriting PDFs are enough to propose regions and build image crops. Reliable labels also need either embedded/source text, a matching typed transcription, or human correction of OCR suggestions. With those labels, the pipeline can create a traceable dataset and reject bad crops rather than passing every OCR result into style fitting.
 
+## Run the current PDF pipeline
+
+With PDFs in `dataset/`, run:
+
+```powershell
+python tools/process_handwriting_pdfs.py dataset --out dataset/processed
+```
+
+The script renders pages locally, proposes crops with the existing detector, gets text suggestions from locally cached TrOCR, and
+passes them through the existing InkSight comparison and quality checks. Completed pages are checkpointed. To resume a run after
+interruption, pass its `ocr_review.jsonl` with `--resume-candidates`. The output contains candidate crops and OCR suggestions,
+accepted image/stroke pairs, a fitted style profile, and an SVG preview. All outputs stay under the ignored `dataset/` directory.
+
+TrOCR's `ocr_legibility_proxy` is an uncertainty score, not a human legibility rating. Review suggested text against the crop before
+using samples as ground-truth training data.
+
 ## Current repository facts
 
 - The PenGPT base model loads locally from `hand.npz`; it is ignored by Git and must remain unchanged.
 - InkSight weights and tokenizer are local under `inksight/` and ignored by Git.
 - The existing `fit_style()` fits a numeric writer vector; it does not require adding a writer identity to the pretrained writer list.
-- The current personal samples and experiments are exploratory. The old photo workflow's automatic word crops and InkSight reconstruction did not produce enough clean samples, so that path needs controlled diagnosis before it is used for dataset creation.
+- The photo and PDF workflows use a local TrOCR `Transcriber` through the existing `tracing.Transcriber` import point. InkSight still reads and reconstructs independently; its existing candidate comparison and quality checks select accepted stroke paths.
+- The current batch produced 14 accepted samples from 15 pages. Results vary by page; the code-heavy and diagram page was rejected by the existing filters. OCR text suggestions still need review.
 - No API, MCP server, cloud inference, or plotter control is part of the first working milestone.
