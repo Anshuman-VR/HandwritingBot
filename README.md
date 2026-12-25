@@ -1,6 +1,4 @@
-# PenGPT
-
-Sam Greydanus | 2026
+# HandwritingBot
 
 ![One phrase in 21 hands the model never trained on, and twelve drawings](static/hero.png)
 
@@ -8,7 +6,7 @@ Sam Greydanus | 2026
 their hand. Right: drawings from typed prompts, the best third of the samples of each, chosen by eye; the bottom eight combine things
 in ways that appear in none of the labels or captions it was trained on.*
 
-PenGPT is a small transformer that holds a pen. It emits pen strokes one token at a time, the way a language model emits words, and
+This is a transformer trained to generate pen strokes. It emits pen strokes one token at a time, the way a language model emits words, and
 the same code trained on different data gives two models. The handwriting model (6M parameters, a 6 MB file) writes any text in
 any of 1,192 hands, print or cursive, holds a hand steady over a page, and can pick up a new hand from a photo of a few words. The
 drawing model (54M parameters, a 50 MB file) draws what a phrase describes, including things and scenes it was never shown, in the
@@ -19,19 +17,10 @@ The paper is in [`paper/`](paper/). It asks where the performance comes from, wi
 augmentation and training on several words by one writer at a time matter most, while pen-position features, BPE merges and, for
 handwriting, model size matter little.
 
-```bash
-git clone https://github.com/greydanus/pengpt && cd pengpt
-pip install numpy                                                    # all that writing needs
-python inference/pen.py write "The quick brown fox" --writer sam     # 1. handwriting -> hand.svg, half a second
-```
 
 <img src="static/out_write.svg" width="300">
 
-```bash
-pip install -e ".[photo]"                                            # torch and the tools that read a photo
-python inference/hand.py static/sample.jpg --out me                  # 2. fit a hand to a photo -> me.png, me.svg, me.npy
-python inference/pen.py write "More text" --writer me.npy            #    and write anything in it
-```
+
 
 ![two photos of handwriting, the words found in each, the model's copy of them, and new text in each hand](static/photo_hands.png)
 
@@ -98,7 +87,7 @@ the hands. In Python, `Pen("hand.npz").write(text, writer)` returns each word's 
 
 **A hand from a photo.** `hand.py` proposes word crops, reads them with the locally cached TrOCR model, and independently asks
 InkSight to read and reconstruct strokes for each crop. The existing comparison and quality checks select usable stroke candidates,
-then the frozen PenGPT model fits one style vector. TrOCR loads with `local_files_only=True`; no transcription API or network call is
+then the frozen  model fits one style vector. TrOCR loads with `local_files_only=True`; no transcription API or network call is
 used. InkSight weights and tokenizer must also be present locally under `inksight/`.
 
 For a folder of handwriting PDFs, run the same crop, transcription, InkSight comparison, and quality path over each page:
@@ -117,35 +106,6 @@ python tools/process_handwriting_pdfs.py dataset --resume-candidates dataset/pro
 The `ocr_legibility_proxy` field estimates recognizer certainty and should not be treated as a human legibility rating. Review OCR
 text before treating the resulting samples as ground-truth training labels.
 
-**Training.**
-
-```bash
-pip install -e ".[dev]"
-pytest tests/
-python pengpt.py train --profile m5                                  # handwriting on a laptop
-python pengpt.py train --profile a100 --model sketch                 # drawings on one A100
-python pengpt.py sample --checkpoint out/cursive/best.pt --greedy --text "The quick brown fox"
-python pengpt.py sample --checkpoint out/quickdraw/best.pt --text "cat|bicycle" --n 8
-```
-
-The release also holds both models as trained, for the PyTorch code: `hand.pt` (24 MB) and `sketch.pt` (216 MB), the checkpoints
-`hand.npz` and `sketch.npz` were packed from, with the same writer ids.
-
-```bash
-gh release download models-2026-11-16 --repo greydanus/pengpt --pattern "*.pt"
-python pengpt.py sample --checkpoint hand.pt --writer sam --greedy --text "The quick brown fox"
-python pengpt.py sample --checkpoint sketch.pt --text "a cat|a bicycle" --n 8
-```
-
-`--profile` names the machine and `--model` what to train; together they pick a recipe from `utils.py`, and any flag overrides it.
-
-| `--profile` | `--model hand` | `--model sketch` |
-|---|---|---|
-| `cpu` | `cursive`, 4,000 steps, not compiled | Quick, Draw!, 4 layers, 128 wide, 2,000 steps (not measured) |
-| `m5` | `cursive`: one writer, 400k parameters, about 6 minutes | Quick, Draw!, 8 layers, 256 wide, 6,000 steps (not measured) |
-| `a100` | `mix`: seven sources, 5.2M parameters, 60,000 steps, 25 minutes | `quickdraw`: 12 layers, 384 wide, 28.9M parameters, 14,400 steps |
-| `8xa100` | `mix` on eight GPUs, about 5 minutes; the released model adds `--n_embd 208 --steps 45000` (6.1M parameters) and takes about 8 minutes | `sketch`: every source, told SigLIP 2 vectors, 54M parameters, 18,000 steps, about 34 minutes: the released model, kept at step 16,500 (31 minutes) |
-| `h100`, `8xh100` | as `a100` and `8xa100` | as `a100` and `8xa100` |
 
 
 Each run writes `best.pt`, `last.pt`, `metrics.jsonl` and progress sheets to `out/<name>/`. Every evaluation logs training loss,
@@ -224,23 +184,4 @@ models are packed at 8: the handwriting model is 5.8 MB and loses 0.001 nats a t
 the default of 7 they are 4.4 MB and 44 MB and lose 0.002 and 0.004. `pen.py` imports
 nothing from the rest of the repository, so a packed model keeps working as the training code changes.
 
-## Repo map
 
-```
-pengpt.py     tokenizer, data, model, training, sampling
-utils.py      recipes: presets, and the best one for each machine
-strokes.py    the dataset file format
-vectors.py    reads the SigLIP 2 vectors a drawing model is told, and encodes typed words
-graves.py     a Graves-style LSTM, the recurrent baseline
-polar.py      the Cursive Transformer's polar tokenizer, for comparison
-inference/    pen.py (both packed models, numpy only), words.py (typed words to a vector), hand.py and tracing.py (a photo to your hand)
-tools/        pack.py, interp.py and figures.py (the figures above), hero.py (the first picture), photo_hands.py, styles.py (48 hands);
-              ablate.py, transfer.py, legible.py, guidance.py and captions.py (the paper's measurements);
-              train_cloud.sh, train_node.sh, gcp.sh, steptime.py
-paper/        the paper: pengpt.tex, its figures and the numbers behind its tables (paper/README.md); render.sh builds the PDF
-docs/         notes on the drawing ablations and the caption study
-web/          both models in a browser tab, with no server: see web/README.md
-tests/        pytest
-```
-
-The cursive model and dataset come from the cursivetransformer project with Zachary Wimpee.
